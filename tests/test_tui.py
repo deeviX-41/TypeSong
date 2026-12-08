@@ -189,3 +189,22 @@ async def test_trainer_computes_word_pairing(app, tmp_path):
         assert screen._pairing, "el emparejamiento debería haberse calculado"
         assert len(screen._pairing) == 3
         store.close()
+
+
+async def test_library_enter_on_filter_opens_trainer(app):
+    """El Enter en el filtro debe abrir el trainer (el Input se come la tecla)."""
+    song = Song(id="l1", artist="Eagles", title="Hotel California")
+    song.lines = [Line(english="You can check out", spanish="Puedes salir")]
+    app.store.install_song(song)
+
+    async with app.run_test() as pilot:
+        await pilot.press("ctrl+l")
+        await pilot.pause()
+
+        # El filtro tiene el foco: se escribe y se pulsa Enter.
+        await pilot.press("h", "o", "t", "e", "l")
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert app.screen.__class__.__name__ == "TrainerScreen"

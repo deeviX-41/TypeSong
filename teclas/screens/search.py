@@ -117,6 +117,10 @@ class SearchScreen(Screen):
             view.index = 0
             self._update_preview()
 
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        """El Input se come el Enter, así que lo conectamos a la acción de la pantalla."""
+        self.action_install()
+
     def on_list_view_highlighted(self, event: ListView.Highlighted) -> None:
         self._update_preview()
 
