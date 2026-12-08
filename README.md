@@ -35,6 +35,8 @@ Type trainer local: escribes la letra de una canción **en inglés** mientras ve
 | `Ctrl+L` | Biblioteca |
 | `Ctrl+R` | Reiniciar canción (en el trainer) |
 | `Tab` | Saltar línea |
+| `F1` | Ayuda |
+| `F2` | Modo ritmo (seguir la canción con las marcas de tiempo) |
 | `Esc` | Volver |
 
 Desde la terminal:
@@ -58,6 +60,13 @@ siempre la línea en inglés. El emparejamiento entre palabras de dos idiomas es
 intrínsecamente frágil (`love` ≠ `amor`, `kids` ≠ `niños`), así que se resuelve
 con una asignación que maximiza coincidencias dentro de la línea española. Ronda
 el 80 % de acierto: suficiente como pista visual, nunca como fuente de verdad.
+
+## Modo ritmo
+
+Las canciones de `lrclib` traen marcas de tiempo (`[mm:ss.xx]`), y en algunos
+casos incluso sincronización **por palabra**. Con `F2` el trainer muestra una
+barra con la posición dentro de la canción y cuánto falta para la siguiente
+línea, para practicar al ritmo de la canción en vez de a tu propio ritmo.
 
 ## APIs (todas sin API key)
 
@@ -85,6 +94,7 @@ teclas/
 ├── align.py          emparejamiento palabra a palabra (cosmético)
 ├── store.py          SQLite: biblioteca, caché y marcas
 ├── stats.py          ppm, precisión, errores
+├── lrc.py            marcas de tiempo (LRC)
 └── screens/          search · library · trainer
 ```
 

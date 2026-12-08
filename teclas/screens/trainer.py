@@ -42,6 +42,7 @@ class TrainerScreen(Screen):
         Binding("tab", "skip", "Saltar línea"),
         Binding("ctrl+r", "restart", "Reiniciar"),
         Binding("f1", "toggle_help", "Ayuda"),
+        Binding("f2", "toggle_rhythm", "Ritmo"),
     ]
 
     CSS = """
@@ -61,6 +62,7 @@ class TrainerScreen(Screen):
     #line-es { color: $text-muted; padding: 0 0 1 0; }
     #typed { padding: 0 0 1 0; }
     #metrics { color: $text-muted; }
+    #rhythm { color: $text-muted; padding: 0 0 1 0; }
     #help { color: $text-muted; padding: 1 0 0 0; }
     """
 
@@ -76,6 +78,10 @@ class TrainerScreen(Screen):
         self._pairing: list[tuple[str, str | None]] = []
         # Token que identifica la línea para la que se pidió el emparejamiento.
         self._pairing_token = 0
+        # Modo ritmo: sigue la canción con las marcas de tiempo de lrclib.
+        self.rhythm = False
+        self._rhythm_timer: object | None = None
+        self._song_started_at: float | None = None
 
     def compose(self) -> ComposeResult:
         with Vertical(id="trainer"):
@@ -85,6 +91,7 @@ class TrainerScreen(Screen):
             yield Label("", id="line-es")
             yield Label("", id="typed")
             yield Label("", id="metrics")
+            yield Label("", id="rhythm")
             yield Label("", id="help")
         yield Static("", id="dummy")
 
@@ -119,6 +126,7 @@ class TrainerScreen(Screen):
         self.query_one("#line-es", Label).update(self._highlight_translation(line))
         self.query_one("#typed", Label).update(self._render_typed(line.english))
         self.query_one("#metrics", Label).update(self.stats.summary())
+        self.query_one("#rhythm", Label).update(self._render_rhythm(line))
 
     def _highlight_target(self, text: str) -> str:
         """Colorea la línea objetivo: lo escrito bien, mal y lo que falta."""
@@ -143,6 +151,46 @@ class TrainerScreen(Screen):
             else:
                 out.append(f"[{WRONG}]{ch}[/]" if ch != " " else "[red]·[/]")
         return "".join(out)
+
+    def _render_rhythm(self, line) -> str:
+        """Barra de ritmo: qué línea está sonando y cuánto queda.
+
+        Solo tiene sentido si la canción trae marcas de tiempo (lrclib).
+        """
+        if not self.song.synced or not self.song.timed:
+            return ""
+
+        if self.song.line_start_ms(line) < 0:
+            return ""
+
+        elapsed = self._song_elapsed_ms()
+
+        total = self.song.duration * 1000 or 1
+        bar_width = 20
+        filled = int(max(0, min(1, elapsed / total)) * bar_width)
+        bar = "█" * filled + "░" * (bar_width - filled)
+
+        # Cuánto queda para la siguiente línea.
+        upcoming = ""
+        future = [t for t in self.song.timed if t.time_ms > elapsed]
+        if future:
+            gap = (future[0].time_ms - elapsed) / 1000
+            if gap < 60:
+                upcoming = f"  ·  siguiente en {gap:.0f}s"
+
+        return f"{bar}  {elapsed // 1000}s{upcoming}"
+
+    def _song_elapsed_ms(self) -> int:
+        """Milisegundos transcurridos desde que arrancó la canción.
+
+        Usa el reloj real, no el tiempo de tecleo: el objetivo es dar una
+        sensacion de ritmo, no un metronomo exacto.
+        """
+        import time
+
+        if self._song_started_at is None:
+            self._song_started_at = time.monotonic()
+        return int((time.monotonic() - self._song_started_at) * 1000)
 
     def _highlight_translation(self, line) -> str:
         """Resalta la palabra española que corresponde a la palabra en curso.
@@ -260,6 +308,48 @@ class TrainerScreen(Screen):
         self.stats = TypingStats()
         self._prepare_pairing()
         self._redraw()
+
+    def action_toggle_rhythm(self) -> None:
+        """Activa o desactiva la barra de ritmo.
+
+        Solo tiene efecto si la canción trae marcas de tiempo (lrclib).
+        """
+        if not self.song.timed:
+            self.query_one("#help", Label).update(
+                "Esta canción no tiene marcas de tiempo"
+            )
+            return
+        self.rhythm = not self.rhythm
+        self._redraw()
+        if self.rhythm:
+            self._start_rhythm_timer()
+        else:
+            self._stop_rhythm_timer()
+
+    def _start_rhythm_timer(self) -> None:
+        """Refresca la barra de ritmo dos veces por segundo."""
+        self._stop_rhythm_timer()
+        if not self.rhythm:
+            return
+        self.set_interval(0.5, self._tick_rhythm)
+
+    def _stop_rhythm_timer(self) -> None:
+        timer = self._rhythm_timer
+        if timer is not None:
+            try:
+                timer.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            self._rhythm_timer = None
+
+    def _tick_rhythm(self) -> None:
+        """Actualiza la barra de ritmo mientras está visible."""
+        if not self.rhythm:
+            return
+        line = self._current_line()
+        if line is None:
+            return
+        self.query_one("#rhythm", Label).update(self._render_rhythm(line))
 
     def action_toggle_help(self) -> None:
         self.show_help = not self.show_help

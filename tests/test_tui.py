@@ -208,3 +208,28 @@ async def test_library_enter_on_filter_opens_trainer(app):
         await pilot.pause()
 
         assert app.screen.__class__.__name__ == "TrainerScreen"
+
+
+async def test_trainer_rhythm_mode(app):
+    """F2 activa la barra de ritmo en canciones con marcas de tiempo."""
+    from teclas.lrc import TimedLine
+    from teclas.model import Line, Song
+    from teclas.screens.trainer import TrainerScreen
+    from textual.widgets import Label
+
+    song = Song(id="r1", artist="A", title="B", duration=161, synced=True)
+    song.lines = [Line(english="First line here", spanish="Primera linea")]
+    song.timed = [TimedLine(180, "First line here"), TimedLine(2350, "Other line")]
+
+    async with app.run_test() as pilot:
+        screen = TrainerScreen(song, app.store, app.http)
+        await app.push_screen(screen)
+        await pilot.pause()
+
+        assert not screen.rhythm
+        await pilot.press("f2")
+        await pilot.pause()
+        assert screen.rhythm
+
+        rhythm = screen.query_one("#rhythm", Label)
+        assert rhythm.render().plain != ""

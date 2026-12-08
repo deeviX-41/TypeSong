@@ -34,6 +34,14 @@ CREATE TABLE IF NOT EXISTS lines (
     PRIMARY KEY (song_id, idx)
 );
 
+CREATE TABLE IF NOT EXISTS timed_lines (
+    song_id  TEXT NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+    idx      INTEGER NOT NULL,
+    time_ms  INTEGER NOT NULL,
+    text     TEXT NOT NULL,
+    PRIMARY KEY (song_id, idx)
+);
+
 CREATE TABLE IF NOT EXISTS translations (
     key        TEXT PRIMARY KEY,
     spanish   TEXT NOT NULL,
@@ -115,6 +123,14 @@ class Store:
                 "INSERT INTO lines (song_id, idx, english, spanish) VALUES (?, ?, ?, ?)",
                 [(song.id, i, line.english, line.spanish) for i, line in enumerate(song.lines)],
             )
+            cur.execute("DELETE FROM timed_lines WHERE song_id = ?", (song.id,))
+            cur.executemany(
+                "INSERT INTO timed_lines (song_id, idx, time_ms, text) VALUES (?, ?, ?, ?)",
+                [
+                    (song.id, i, item.time_ms, item.text)
+                    for i, item in enumerate(song.timed)
+                ],
+            )
             self.conn.commit()
 
     def get_song(self, song_id: str) -> Song | None:
@@ -130,6 +146,12 @@ class Store:
                 "SELECT * FROM lines WHERE song_id = ? ORDER BY idx", (row["id"],)
             )
         ]
+        from .lrc import TimedLine
+
+        timed = [
+            TimedLine(time_ms=ms, text=text)
+            for ms, text in self.get_timed_lines(row["id"])
+        ]
         return Song(
             id=row["id"],
             artist=row["artist"],
@@ -140,6 +162,7 @@ class Store:
             source=row["source"] or "",
             lines=lines,
             synced=bool(row["synced"]),
+            timed=timed,
         )
 
     def list_songs(self) -> list[Song]:
@@ -154,6 +177,22 @@ class Store:
         self.conn.execute("DELETE FROM lines WHERE song_id = ?", (song_id,))
         self.conn.execute("DELETE FROM songs WHERE id = ?", (song_id,))
         self.conn.commit()
+
+    def set_timed_lines(self, song_id: str, timed: list[tuple[int, str]]) -> None:
+        """Guarda las marcas de tiempo: [(ms, texto), ...]."""
+        with self._lock:
+            self.conn.execute("DELETE FROM timed_lines WHERE song_id = ?", (song_id,))
+            self.conn.executemany(
+                "INSERT INTO timed_lines (song_id, idx, time_ms, text) VALUES (?, ?, ?, ?)",
+                [(song_id, i, ms, text) for i, (ms, text) in enumerate(timed)],
+            )
+            self.conn.commit()
+
+    def get_timed_lines(self, song_id: str) -> list[tuple[int, str]]:
+        rows = self.conn.execute(
+            "SELECT time_ms, text FROM timed_lines WHERE song_id = ? ORDER BY idx", (song_id,)
+        ).fetchall()
+        return [(r["time_ms"], r["text"]) for r in rows]
 
     def set_translations(self, song_id: str, translations: dict[int, str]) -> None:
         with self._lock:

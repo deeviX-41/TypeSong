@@ -84,6 +84,11 @@ def fetch_from_lrclib(http: Http, artist: str, title: str, lrclib_id: str = "") 
     if not lines:
         return None
 
+    from .lrc import parse_lrc
+
+    synced_raw = data.get("syncedLyrics") or ""
+    timed = parse_lrc(synced_raw) if synced_raw else []
+
     return Song(
         id=str(data.get("id") or _song_id(artist, title)),
         artist=(data.get("artistName") or artist).strip(),
@@ -92,7 +97,8 @@ def fetch_from_lrclib(http: Http, artist: str, title: str, lrclib_id: str = "") 
         duration=int(data.get("duration") or 0),
         source="lrclib",
         lines=lines,
-        synced=bool(data.get("syncedLyrics")),
+        synced=bool(timed),
+        timed=timed,
     )
 
 

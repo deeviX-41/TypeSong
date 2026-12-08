@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .lrc import TimedLine
+
 
 @dataclass(slots=True)
 class Line:
@@ -40,6 +42,13 @@ class Song:
     source: str = ""  # de dónde salió la letra: "lrclib", "lyrics.ovh"
     lines: list[Line] = field(default_factory=list)
     synced: bool = False  # ¿tiene marcas de tiempo?
+    timed: list[TimedLine] = field(default_factory=list)  # letra con tiempos
+
+    def line_start_ms(self, line: Line) -> int:
+        """Marca de tiempo de una línea (ms desde el inicio), o -1."""
+        from .lrc import line_start_ms
+
+        return line_start_ms(self.timed, line.english)
 
     @property
     def display(self) -> str:
