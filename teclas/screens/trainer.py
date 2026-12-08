@@ -21,7 +21,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
 from textual.screen import Screen
-from textual.widgets import Label, Static
+from textual.widgets import Label
 
 from ..http import Http
 from ..model import Song
@@ -31,6 +31,16 @@ from ..store import Store
 CORRECT = "green"
 WRONG = "red"
 PENDING = "grey"
+
+def _esc(text: str) -> str:
+    """Escapa corchetes para que no se interpreten como markup de Textual."""
+    return text.replace("[", r"\[")
+
+
+# La traduccion va apagada a proposito: no debe competir con la linea inglesa.
+# El progreso se pinta en amarillo apagado, no en verde, para que no resalte.
+ES_DONE = "#8f7722"      # palabras ya escritas
+ES_CURRENT = "#C9A227"   # palabra en curso
 
 
 class TrainerScreen(Screen):
@@ -46,24 +56,42 @@ class TrainerScreen(Screen):
     ]
 
     CSS = """
-    TrainerScreen { align: left top; }
-    #trainer {
-        width: 100%;
-        max-width: 100;
+    TrainerScreen { }
+    #top {
+        dock: top;
         height: auto;
-        padding: 1 2;
+        padding: 1 2 0 2;
     }
     #song-title { color: $accent; text-style: bold; }
-    #progress-label { color: $text-muted; padding: 0 0 1 0; }
-    #line-en {
-        text-style: bold;
-        padding: 0 0 1 0;
+    #progress-label { color: $text-muted; }
+
+    /* El texto de la cancion, centrado: es lo unico que debe verse. */
+    #center {
+        height: 1fr;
+        align: center middle;
+        padding: 0 4;
     }
-    #line-es { color: $text-muted; padding: 0 0 1 0; }
-    #typed { padding: 0 0 1 0; }
+    #line-en {
+        width: 100%;
+        text-align: center;
+        text-style: bold;
+    }
+    #line-es {
+        width: 100%;
+        text-align: center;
+        color: $text-muted;
+        text-opacity: 60%;
+        padding-top: 1;
+    }
+
+    #bottom {
+        dock: bottom;
+        height: auto;
+        padding: 0 2 1 2;
+    }
     #metrics { color: $text-muted; }
-    #rhythm { color: $text-muted; padding: 0 0 1 0; }
-    #help { color: $text-muted; padding: 1 0 0 0; }
+    #rhythm { color: $text-muted; }
+    #help { color: $text-muted; padding-top: 1; }
     """
 
     def __init__(self, song: Song, store: Store, http: Http) -> None:
@@ -84,16 +112,16 @@ class TrainerScreen(Screen):
         self._song_started_at: float | None = None
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="trainer"):
+        with Vertical(id="top"):
             yield Label(self.song.display, id="song-title")
             yield Label("", id="progress-label")
+        with Vertical(id="center"):
             yield Label("", id="line-en")
             yield Label("", id="line-es")
-            yield Label("", id="typed")
+        with Vertical(id="bottom"):
             yield Label("", id="metrics")
             yield Label("", id="rhythm")
             yield Label("", id="help")
-        yield Static("", id="dummy")
 
     def on_mount(self) -> None:
         self._redraw()
@@ -115,8 +143,8 @@ class TrainerScreen(Screen):
             self.query_one("#progress-label", Label).update("Canción completada")
             self.query_one("#line-en", Label).update("[green]✓ Letra completa[/green]")
             self.query_one("#line-es", Label).update("")
-            self.query_one("#typed", Label).update("")
             self.query_one("#metrics", Label).update(self.stats.summary())
+            self.query_one("#rhythm", Label).update("")
             return
 
         self.query_one("#progress-label", Label).update(
@@ -124,32 +152,20 @@ class TrainerScreen(Screen):
         )
         self.query_one("#line-en", Label).update(self._highlight_target(line.english))
         self.query_one("#line-es", Label).update(self._highlight_translation(line))
-        self.query_one("#typed", Label).update(self._render_typed(line.english))
-        self.query_one("#metrics", Label).update(self.stats.summary())
+        self.query_one("#metrics", Label).update(self._metrics_text())
         self.query_one("#rhythm", Label).update(self._render_rhythm(line))
 
     def _highlight_target(self, text: str) -> str:
         """Colorea la línea objetivo: lo escrito bien, mal y lo que falta."""
         out: list[str] = []
         for i, ch in enumerate(text):
+            shown = _esc(ch)
             if i < len(self.typed):
-                out.append(f"[{CORRECT if self.typed[i] == ch else WRONG}]{ch}[/]")
+                out.append(f"[{CORRECT if self.typed[i] == ch else WRONG}]{shown}[/]")
             elif ch == " ":
                 out.append(" ")
             else:
-                out.append(f"[{PENDING}]{ch}[/]")
-        return "".join(out)
-
-    def _render_typed(self, target: str) -> None:
-        """Muestra lo que el usuario ha escrito, con espacios visibles."""
-        if not self.typed:
-            return "[dim]▏[/dim]" * 1 + " " * max(0, len(target) - 1)
-        out = []
-        for i, ch in enumerate(self.typed):
-            if i < len(target) and ch == target[i]:
-                out.append(f"[{CORRECT}]{ch}[/]" if ch != " " else "[green]·[/]")
-            else:
-                out.append(f"[{WRONG}]{ch}[/]" if ch != " " else "[red]·[/]")
+                out.append(f"[{PENDING}]{shown}[/]")
         return "".join(out)
 
     def _render_rhythm(self, line) -> str:
@@ -193,39 +209,78 @@ class TrainerScreen(Screen):
         return int((time.monotonic() - self._song_started_at) * 1000)
 
     def _highlight_translation(self, line) -> str:
-        """Resalta la palabra española que corresponde a la palabra en curso.
+        """Pinta el progreso en la línea española.
 
-        Emparejamiento best-effort; si no hay datos, la línea se muestra tal cual.
+        El emparejamiento da, para cada palabra inglesa, el índice de la
+        palabra española que le corresponde. Con eso se pinta de forma
+        *acumulada*: lo ya escrito queda en amarillo tenue, la palabra en curso
+        en amarillo más vivo, y el resto sin tocar.
+
+        Es una pista visual best-effort; la verdad siempre es la línea inglesa.
         """
         if not line.spanish:
             return "[dim](sin traducción)[/dim]"
 
-        if not self._pairing or not self.typed.strip():
-            return line.spanish
+        if not self.typed:
+            return _esc(line.spanish)
 
-        # Palabra inglesa en curso: cuantas palabras completas hay ya.
-        # "They're go" -> 1 palabra terminada, la 2ª está en curso (índice 1).
-        words_typed = self.typed.rstrip().split(" ")
-        word_index = len(words_typed) - 1
+        from ..align import token_spans
 
-        target_es = None
-        if 0 <= word_index < len(self._pairing):
-            target_es = self._pairing[word_index][1]
+        spans = token_spans(line.spanish)
+        if not spans or not self._pairing:
+            return _esc(line.spanish)
 
-        if not target_es:
-            return line.spanish
+        # Palabra inglesa en curso: cada espacio cierra una palabra.
+        current = self.typed.count(" ")
 
-        # Resaltamos la primera aparición del término español.
-        idx = line.spanish.lower().find(target_es.lower())
-        if idx < 0:
-            return line.spanish
-        return (
-            line.spanish[:idx]
-            + f"[{CORRECT}]{line.spanish[idx: idx + len(target_es)]}[/]"
-            + line.spanish[idx + len(target_es) :]
-        )
+        # Índice español más alto entre las palabras ya completadas.
+        done_max = -1
+        for i in range(min(current, len(self._pairing))):
+            idx = self._pairing[i][1]
+            if idx is not None:
+                done_max = max(done_max, idx)
+
+        cur_idx = None
+        if current < len(self._pairing):
+            cur_idx = self._pairing[current][1]
+
+        out: list[str] = []
+        last = 0
+        for j, (_token, start, end) in enumerate(spans):
+            out.append(_esc(line.spanish[last:start]))
+            word = _esc(line.spanish[start:end])
+            if cur_idx is not None and j == cur_idx:
+                out.append(f"[{ES_CURRENT}]{word}[/]")
+            elif j <= done_max:
+                out.append(f"[{ES_DONE}]{word}[/]")
+            else:
+                out.append(word)
+            last = end
+        out.append(_esc(line.spanish[last:]))
+        return "".join(out)
+
+    def _metrics_text(self) -> str:
+        """Métricas, con un aviso cuando hay un error que corregir."""
+        summary = self.stats.summary()
+        line = self._current_line()
+        if line is not None and self._is_blocked(line.english):
+            return f"[{WRONG}]Corrige el error con Backspace[/]   ·   {summary}"
+        return summary
 
     # ---------------------------------------------------------------- entrada
+
+    def _is_blocked(self, target: str) -> bool:
+        """¿Hay un carácter erróneo sin corregir en lo escrito?
+
+        Mientras haya uno, el teclado queda bloqueado: hay que borrarlo con
+        Backspace, igual que en TypeRacer.
+        """
+        if not self.typed:
+            return False
+        for i, ch in enumerate(self.typed):
+            if i >= len(target) or ch != target[i]:
+                return True
+        return False
 
     def on_key(self, event) -> None:
         """Captura la pulsación y la compara con la línea objetivo."""
@@ -249,11 +304,24 @@ class TrainerScreen(Screen):
         if not key or len(key) != 1:
             return  # teclas de control o caracteres múltiples
 
-        expected = line.english[len(self.typed) : len(self.typed) + 1]
+        target = line.english
+
+        # Bloqueado por un error: solo Backspace desbloquea.
+        if self._is_blocked(target):
+            self._redraw()
+            event.stop()
+            return
+
+        # No se puede escribir más allá del final de la línea.
+        if len(self.typed) >= len(target):
+            event.stop()
+            return
+
+        expected = target[len(self.typed)]
         self.typed += key
         self.stats.key(correct=(key == expected))
 
-        if self.typed == line.english:
+        if self.typed == target:
             self.stats.finish_line()
             self.index += 1
             self.typed = ""

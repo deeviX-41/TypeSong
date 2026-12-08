@@ -46,6 +46,15 @@ def tokenize(text: str) -> list[str]:
     return _TOKEN.findall(text.lower())
 
 
+def token_spans(text: str) -> list[tuple[str, int, int]]:
+    """Como ``tokenize``, pero con la posicion de cada palabra en el texto.
+
+    Devuelve ``[(palabra, inicio, fin), ...]`` con indices sobre ``text`` sin
+    modificar, para poder pintar rangos de caracteres concretos.
+    """
+    return [(m.group(0).lower(), m.start(), m.end()) for m in _TOKEN.finditer(text)]
+
+
 def strip_accents(text: str) -> str:
     """Quita acentos: ``niños`` → ``ninos``."""
     normalized = unicodedata.normalize("NFD", text.lower())
@@ -127,8 +136,25 @@ class WordAligner:
                 return True
         return False
 
-    def align(self, english_line: str, spanish_line: str) -> list[tuple[str, str | None]]:
-        """Empareja palabras: devuelve [(palabra_en, palabra_es | None), ...]."""
+    def align(self, english_line: str, spanish_line: str) -> list[tuple[str, int | None]]:
+        """Empareja palabras: ``[(palabra_en, indice_es | None), ...]``.
+
+        El segundo elemento es el *indice* de la palabra española dentro de
+        ``tokenize(spanish_line)``, no el texto: asi el trainer puede pintar
+        por posicion y de forma acumulada.
+
+        Estrategia en dos pasos:
+
+        1. **Anclas**: solo se aceptan los pares donde un candidato de
+           traduccion coincide de verdad con la palabra espanola, y se elige
+           el subconjunto monotono mas largo (LCS).
+        2. **Interpolacion**: entre dos anclas, las palabras espanolas se
+           reparten proporcionalmente entre las inglesas del hueco.
+
+        Asi el emparejamiento nunca salta a una palabra equivocada: cuando una
+        palabra inglesa no tiene candidato, ocupa la posicion que le toca por
+        proporcion, en vez de arrastrar a la siguiente.
+        """
         en_tokens = tokenize(english_line)
         es_tokens = tokenize(spanish_line)
         n, m = len(en_tokens), len(es_tokens)
@@ -137,50 +163,49 @@ class WordAligner:
 
         candidates = [self.candidates(w) for w in en_tokens]
 
-        match_bonus = 3.0
-        gap_penalty = -0.7
-        mismatch = -0.2
+        # Matriz de coincidencias seguras.
+        matches = [
+            [self._matches(candidates[i], es_tokens[j]) for j in range(m)]
+            for i in range(n)
+        ]
 
-        score = [[0.0] * (m + 1) for _ in range(n + 1)]
-        pointer = [[""] * (m + 1) for _ in range(n + 1)]
-
-        for i in range(1, n + 1):
-            score[i][0] = gap_penalty * i
-            pointer[i][0] = "up"
-        for j in range(1, m + 1):
-            score[0][j] = gap_penalty * j
-            pointer[0][j] = "left"
-
-        for i in range(1, n + 1):
-            for j in range(1, m + 1):
-                hit = self._matches(candidates[i - 1], es_tokens[j - 1])
-                diag = score[i - 1][j - 1] + (match_bonus if hit else mismatch)
-                up = score[i - 1][j] + gap_penalty
-                left = score[i][j - 1] + gap_penalty
-                best = max(diag, up, left)
-                score[i][j] = best
-                if best == diag:
-                    pointer[i][j] = "diag"
-                elif best == up:
-                    pointer[i][j] = "up"
+        # LCS: subconjunto monotono mas largo de pares seguros.
+        dp = [[0] * (m + 1) for _ in range(n + 1)]
+        for i in range(n - 1, -1, -1):
+            for j in range(m - 1, -1, -1):
+                if matches[i][j]:
+                    dp[i][j] = 1 + dp[i + 1][j + 1]
                 else:
-                    pointer[i][j] = "left"
+                    dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
 
-        result: list[tuple[str, str | None]] = [(None, None)] * n  # type: ignore[list-item]
-        i, j = n, m
-        while i > 0 and j > 0:
-            move = pointer[i][j]
-            if move == "diag":
-                result[i - 1] = (en_tokens[i - 1], es_tokens[j - 1])
-                i -= 1
-                j -= 1
-            elif move == "up":
-                result[i - 1] = (en_tokens[i - 1], None)
-                i -= 1
+        anchors: list[tuple[int, int]] = []
+        i = j = 0
+        while i < n and j < m:
+            if matches[i][j]:
+                anchors.append((i, j))
+                i += 1
+                j += 1
+            elif dp[i + 1][j] >= dp[i][j + 1]:
+                i += 1
             else:
-                j -= 1
-        while i > 0:
-            result[i - 1] = (en_tokens[i - 1], None)
-            i -= 1
+                j += 1
 
-        return result
+        result: list[int | None] = [None] * n
+        for a_i, a_j in anchors:
+            result[a_i] = a_j
+
+        # Interpolacion entre anclas (con centinelas al principio y al final).
+        extended = [(-1, -1), *anchors, (n, m)]
+        for (a_i, a_j), (b_i, b_j) in zip(extended, extended[1:], strict=False):
+            gap_en = list(range(a_i + 1, b_i))
+            gap_es = list(range(a_j + 1, b_j))
+            if not gap_en:
+                continue
+            if not gap_es:
+                continue  # no hay palabras espanolas que repartir
+            step = len(gap_es) / len(gap_en)
+            for k, idx in enumerate(gap_en):
+                pos = a_j + 1 + int(k * step)
+                result[idx] = pos if pos < b_j else None
+
+        return [(en_tokens[i], result[i]) for i in range(n)]

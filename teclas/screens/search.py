@@ -59,6 +59,7 @@ class SearchScreen(Screen):
         self.http = http
         self.results: list[SearchResult] = []
         self._search_task: asyncio.Task | None = None
+        self._installing = False
 
     def compose(self) -> ComposeResult:
         with Vertical(id="panel"):
@@ -141,57 +142,139 @@ class SearchScreen(Screen):
     # ------------------------------------------------------------ instalación
 
     def action_install(self) -> None:
-        """Instala la canción seleccionada: descarga letra y traduce."""
-        view = self.query_one("#results", ListView)
-        if not view.children or view.index is None:
+        """Instala la canción seleccionada: descarga letra y traduce.
+
+        Si la búsqueda aún no ha terminado, se espera a que termine en vez de
+        ignorar el Enter en silencio (que es lo que hacia antes).
+        """
+        if self._installing:
+            return  # ya hay una instalación en curso
+
+        if not self.results:
+            task = self._search_task
+            if task is not None and not task.done():
+                self.query_one("#status", Static).update("Buscando…")
+                self.run_worker(self._install_when_ready())
+            else:
+                self.query_one("#status", Static).update(
+                    "No hay resultados que instalar"
+                )
             return
-        res = self.results[view.index]
-        self.query_one("#status", Static).update(f"Descargando {res.display}…")
-        self.run_worker(self._install(res), exclusive=True)
+
+        self._start_install(self._selected())
+
+    def _selected(self) -> SearchResult | None:
+        """Resultado seleccionado en la lista.
+
+        Devuelve ``None`` si la pantalla ya no está montada: un worker puede
+        seguir vivo después de que el usuario haya salido de la pantalla.
+        """
+        try:
+            view = self.query_one("#results", ListView)
+        except Exception:  # noqa: BLE001 - pantalla desmontada
+            return None
+        if not view.children or view.index is None:
+            return None
+        if view.index >= len(self.results):
+            return None
+        return self.results[view.index]
+
+    async def _install_when_ready(self) -> None:
+        """Espera a que termine la búsqueda y entonces instala."""
+        task = self._search_task
+        if task is not None:
+            try:
+                await task
+            except Exception:  # noqa: BLE001 - la búsqueda ya informa de sus errores
+                pass
+        if self._installing:
+            return
+        res = self._selected()
+        if res is None:
+            self._set_status("No hay resultados que instalar")
+            return
+        self._start_install(res)
+
+    def _start_install(self, res: SearchResult | None) -> None:
+        """Arranca la instalación de una canción."""
+        if res is None:
+            self._set_status("No hay resultados que instalar")
+            return
+        self._installing = True
+        self._set_status(f"Descargando {res.display}…")
+        self.run_worker(self._install(res))
 
     async def _install(self, res: SearchResult) -> None:
         from ..lyrics import fetch_song
         from ..translate import translate_song
 
         try:
-            song = await asyncio.to_thread(
-                fetch_song, self.http, res.artist, res.title, res.lrclib_id
+            try:
+                song = await asyncio.to_thread(
+                    fetch_song, self.http, res.artist, res.title, res.lrclib_id
+                )
+            except Exception as exc:  # noqa: BLE001
+                self._set_status(f"[red]Error descargando: {exc}[/red]")
+                return
+
+            if song is None:
+                self._set_status(f"[red]No se encontró la letra de {res.display}[/red]")
+                return
+
+            # Los metadatos de iTunes complementan los de lrclib.
+            if res.album:
+                song.album = res.album
+            if res.genre:
+                song.genre = res.genre
+            if not song.duration and res.duration:
+                song.duration = res.duration
+
+            # Traducimos y guardamos en caché, así la próxima vez es instantáneo.
+            self._set_status(f"Traduciendo {song.display}…")
+
+            def on_progress(done: int, total: int) -> None:
+                # Se llama desde el hilo del worker: hay que saltar al de la UI.
+                self.app.call_from_thread(
+                    self._set_status,
+                    f"Traduciendo {song.display}…  {done}/{total}",
+                )
+
+            try:
+                texts = await asyncio.to_thread(
+                    translate_song,
+                    self.http,
+                    [ln.english for ln in song.lines],
+                    "google",
+                    self.store,
+                    on_progress,
+                )
+            except Exception as exc:  # noqa: BLE001
+                self._set_status(f"[red]Error traduciendo: {exc}[/red]")
+                texts = [""] * len(song.lines)
+
+            for line, text in zip(song.lines, texts, strict=False):
+                line.spanish = text
+
+            await asyncio.to_thread(self.store.install_song, song)
+            self._set_status(
+                f"[green]✓ {song.display} instalada[/green] "
+                f"({song.translated_count}/{song.total_lines} líneas traducidas)"
             )
-        except Exception as exc:  # noqa: BLE001
-            self.query_one("#status", Static).update(f"Error descargando: {exc}")
-            return
+        finally:
+            self._installing = False
 
-        if song is None:
-            self.query_one("#status", Static).update(
-                f"[red]No se encontró la letra de {res.display}[/red]"
-            )
-            return
-
-        if not res.album:
-            song.album = res.album
-        if not res.genre:
-            song.genre = res.genre
-        if not song.duration:
-            song.duration = res.duration
-
-        # Traducimos y guardamos en caché, así la próxima vez es instantáneo.
-        self.query_one("#status", Static).update(f"Traduciendo {song.display}…")
+    def _set_status(self, text: str) -> None:
+        """Actualiza la línea de estado (si la pantalla sigue montada)."""
         try:
-            texts = await asyncio.to_thread(
-                translate_song, self.http, [ln.english for ln in song.lines], "google", self.store
-            )
-        except Exception as exc:  # noqa: BLE001
-            self.query_one("#status", Static).update(f"Error traduciendo: {exc}")
-            texts = [""] * len(song.lines)
-
-        for line, text in zip(song.lines, texts, strict=False):
-            line.spanish = text
-
-        await asyncio.to_thread(self.store.install_song, song)
-        self.query_one("#status", Static).update(
-            f"[green]✓ {song.display} instalada[/green] "
-            f"({song.translated_count}/{song.total_lines} líneas traducidas)"
-        )
+            self.query_one("#status", Static).update(text)
+        except Exception:  # noqa: BLE001 - la pantalla puede haberse cerrado
+            pass
 
     def action_back(self) -> None:
+        """Vuelve atrás, salvo que haya una instalación en curso."""
+        if self._installing:
+            self._set_status(
+                "[yellow]Instalando… espera a que termine para salir[/yellow]"
+            )
+            return
         self.dismiss()

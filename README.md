@@ -19,7 +19,8 @@ Type trainer local: escribes la letra de una canción **en inglés** mientras ve
 
 ```bash
 ./setup.sh
-./run.sh
+./run.sh        # en la terminal actual
+./run-gui.sh    # en una ventana de Alacritty con la fuente a 16
 ```
 
 > Este Python (3.14 de Debian) viene sin `pip` ni `ensurepip`, por lo que
@@ -38,6 +39,9 @@ Type trainer local: escribes la letra de una canción **en inglés** mientras ve
 | `F1` | Ayuda |
 | `F2` | Modo ritmo (seguir la canción con las marcas de tiempo) |
 | `Esc` | Volver |
+
+Si te equivocas, el teclado se bloquea hasta que corrijas con `Backspace`,
+igual que en TypeRacer.
 
 Desde la terminal:
 
@@ -58,8 +62,16 @@ corresponde a la línea *i* de la entrada. Cero heurísticas.
 **El resaltado palabra a palabra es decorativo.** La verdad del trainer es
 siempre la línea en inglés. El emparejamiento entre palabras de dos idiomas es
 intrínsecamente frágil (`love` ≠ `amor`, `kids` ≠ `niños`), así que se resuelve
-con una asignación que maximiza coincidencias dentro de la línea española. Ronda
-el 80 % de acierto: suficiente como pista visual, nunca como fuente de verdad.
+en dos pasos: primero se fijan **anclas** (los pares donde un candidato de
+traducción coincide de verdad) y luego se **interpola** proporcionalmente entre
+ellas. Así el resaltado nunca salta a una palabra equivocada.
+
+## Tamaño de fuente
+
+En una TUI de terminal el tamaño de fuente lo fija el emulador, no la
+aplicación. `run-gui.sh` abre una ventana de Alacritty con `font.size=16` solo
+para TypeSong, sin tocar tu configuración global. Puedes cambiarlo con
+`TYPESONG_FONT_SIZE=18 ./run-gui.sh`.
 
 ## Modo ritmo
 
