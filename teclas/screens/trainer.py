@@ -27,6 +27,14 @@ from ..http import Http
 from ..model import Song
 from ..stats import TypingStats
 from ..store import Store
+from ..widgets import KeyBar
+
+KEYS = [
+    ("Tab", "saltar"),
+    ("Ctrl+R", "reiniciar"),
+    ("F2", "ritmo"),
+    ("Esc", "salir"),
+]
 
 CORRECT = "green"
 WRONG = "red"
@@ -51,7 +59,6 @@ class TrainerScreen(Screen):
         Binding("ctrl+q", "quit_trainer", "Salir"),
         Binding("tab", "skip", "Saltar línea"),
         Binding("ctrl+r", "restart", "Reiniciar"),
-        Binding("f1", "toggle_help", "Ayuda"),
         Binding("f2", "toggle_rhythm", "Ritmo"),
     ]
 
@@ -83,15 +90,21 @@ class TrainerScreen(Screen):
         text-opacity: 60%;
         padding-top: 1;
     }
+    #typed {
+        width: 100%;
+        text-align: center;
+        padding-top: 1;
+    }
 
+    /* Un unico bloque inferior: metricas y barra de teclas. Dos widgets
+       anclados abajo se solapan en la misma fila. */
     #bottom {
         dock: bottom;
         height: auto;
-        padding: 0 2 1 2;
+        padding: 0 2;
     }
     #metrics { color: $text-muted; }
     #rhythm { color: $text-muted; }
-    #help { color: $text-muted; padding-top: 1; }
     """
 
     def __init__(self, song: Song, store: Store, http: Http) -> None:
@@ -102,7 +115,6 @@ class TrainerScreen(Screen):
         self.index = 0
         self.typed = ""
         self.stats = TypingStats()
-        self.show_help = False
         self._pairing: list[tuple[str, str | None]] = []
         # Token que identifica la línea para la que se pidió el emparejamiento.
         self._pairing_token = 0
@@ -118,10 +130,11 @@ class TrainerScreen(Screen):
         with Vertical(id="center"):
             yield Label("", id="line-en")
             yield Label("", id="line-es")
+            yield Label("", id="typed")
         with Vertical(id="bottom"):
             yield Label("", id="metrics")
             yield Label("", id="rhythm")
-            yield Label("", id="help")
+            yield KeyBar(KEYS)
 
     def on_mount(self) -> None:
         self._redraw()
@@ -143,6 +156,7 @@ class TrainerScreen(Screen):
             self.query_one("#progress-label", Label).update("Canción completada")
             self.query_one("#line-en", Label).update("[green]✓ Letra completa[/green]")
             self.query_one("#line-es", Label).update("")
+            self.query_one("#typed", Label).update("")
             self.query_one("#metrics", Label).update(self.stats.summary())
             self.query_one("#rhythm", Label).update("")
             return
@@ -152,7 +166,8 @@ class TrainerScreen(Screen):
         )
         self.query_one("#line-en", Label).update(self._highlight_target(line.english))
         self.query_one("#line-es", Label).update(self._highlight_translation(line))
-        self.query_one("#metrics", Label).update(self._metrics_text())
+        self.query_one("#typed", Label).update(self._render_typed(line.english))
+        self.query_one("#metrics", Label).update(self.stats.summary())
         self.query_one("#rhythm", Label).update(self._render_rhythm(line))
 
     def _highlight_target(self, text: str) -> str:
@@ -166,6 +181,19 @@ class TrainerScreen(Screen):
                 out.append(" ")
             else:
                 out.append(f"[{PENDING}]{shown}[/]")
+        return "".join(out)
+
+    def _render_typed(self, target: str) -> str:
+        """Muestra lo que se ha escrito, con los espacios a la vista."""
+        if not self.typed:
+            return "[dim]▏[/dim]"
+        out: list[str] = []
+        for i, ch in enumerate(self.typed):
+            ok = i < len(target) and ch == target[i]
+            if ch == " ":
+                out.append(f"[{CORRECT if ok else WRONG}]·[/]")
+            else:
+                out.append(f"[{CORRECT if ok else WRONG}]{_esc(ch)}[/]")
         return "".join(out)
 
     def _render_rhythm(self, line) -> str:
@@ -259,31 +287,13 @@ class TrainerScreen(Screen):
         out.append(_esc(line.spanish[last:]))
         return "".join(out)
 
-    def _metrics_text(self) -> str:
-        """Métricas, con un aviso cuando hay un error que corregir."""
-        summary = self.stats.summary()
-        line = self._current_line()
-        if line is not None and self._is_blocked(line.english):
-            return f"[{WRONG}]Corrige el error con Backspace[/]   ·   {summary}"
-        return summary
-
     # ---------------------------------------------------------------- entrada
 
-    def _is_blocked(self, target: str) -> bool:
-        """¿Hay un carácter erróneo sin corregir en lo escrito?
-
-        Mientras haya uno, el teclado queda bloqueado: hay que borrarlo con
-        Backspace, igual que en TypeRacer.
-        """
-        if not self.typed:
-            return False
-        for i, ch in enumerate(self.typed):
-            if i >= len(target) or ch != target[i]:
-                return True
-        return False
-
     def on_key(self, event) -> None:
-        """Captura la pulsación y la compara con la línea objetivo."""
+        """Captura la pulsación y la compara con la línea objetivo.
+
+        Un error no bloquea: se marca en rojo y se puede seguir escribiendo.
+        """
         line = self._current_line()
         if line is None:
             return
@@ -305,14 +315,6 @@ class TrainerScreen(Screen):
             return  # teclas de control o caracteres múltiples
 
         target = line.english
-
-        # Bloqueado por un error: solo Backspace desbloquea.
-        if self._is_blocked(target):
-            self._redraw()
-            event.stop()
-            return
-
-        # No se puede escribir más allá del final de la línea.
         if len(self.typed) >= len(target):
             event.stop()
             return
@@ -383,7 +385,7 @@ class TrainerScreen(Screen):
         Solo tiene efecto si la canción trae marcas de tiempo (lrclib).
         """
         if not self.song.timed:
-            self.query_one("#help", Label).update(
+            self.query_one("#metrics", Label).update(
                 "Esta canción no tiene marcas de tiempo"
             )
             return
@@ -418,12 +420,6 @@ class TrainerScreen(Screen):
         if line is None:
             return
         self.query_one("#rhythm", Label).update(self._render_rhythm(line))
-
-    def action_toggle_help(self) -> None:
-        self.show_help = not self.show_help
-        self.query_one("#help", Label).update(
-            "Tab saltar · Ctrl+R reiniciar · Esc salir" if self.show_help else ""
-        )
 
     def action_quit_trainer(self) -> None:
         """Guarda la marca y vuelve a la biblioteca."""

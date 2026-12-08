@@ -19,6 +19,7 @@ from .http import Http
 from .screens.library import LibraryScreen
 from .screens.search import SearchScreen
 from .store import Store
+from .widgets import KeyBar
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -205,6 +206,7 @@ class HomeScreen(Screen):
         padding: 0 0 2 0;
     }
     #home-body { color: $text; }
+    #home-bottom { dock: bottom; height: auto; }
     """
 
     def compose(self):
@@ -212,6 +214,16 @@ class HomeScreen(Screen):
             yield Label("TypeSong", id="home-title")
             yield Label("Type trainer de canciones en inglés", id="home-sub")
             yield Label("", id="home-body")
+        with Vertical(id="home-bottom"):
+            yield KeyBar(
+                [
+                    ("Ctrl+S", "buscar"),
+                    ("Ctrl+L", "biblioteca"),
+                    ("Ctrl+P", "paleta"),
+                    ("Ctrl+Q", "salir"),
+                ],
+                id="home-keybar",
+            )
 
     def on_mount(self) -> None:
         self.refresh_body()

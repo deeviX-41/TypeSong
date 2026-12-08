@@ -29,19 +29,21 @@ Type trainer local: escribes la letra de una canción **en inglés** mientras ve
 
 ## Uso
 
-| Tecla | Acción |
-|---|---|
-| `Ctrl+P` | Paleta de comandos (estilo opencode) |
-| `Ctrl+S` | Buscar canción |
-| `Ctrl+L` | Biblioteca |
-| `Ctrl+R` | Reiniciar canción (en el trainer) |
-| `Tab` | Saltar línea |
-| `F1` | Ayuda |
-| `F2` | Modo ritmo (seguir la canción con las marcas de tiempo) |
-| `Esc` | Volver |
+No hace falta usar `Tab` en ningún sitio: cada pantalla muestra abajo las
+teclas que tiene disponibles.
 
-Si te equivocas, el teclado se bloquea hasta que corrijas con `Backspace`,
-igual que en TypeRacer.
+| Pantalla | Teclas |
+|---|---|
+| **Inicio** | `Ctrl+S` buscar · `Ctrl+L` biblioteca · `Ctrl+P` paleta · `Ctrl+Q` salir |
+| **Búsqueda** | `↑↓` elegir · `Enter` instalar · `Esc` volver |
+| **Biblioteca** | `↑↓` elegir · `Enter` abrir · `d` borrar · `/` filtrar · `Esc` volver |
+| **Trainer** | `Tab` saltar · `Ctrl+R` reiniciar · `F2` ritmo · `Esc` salir |
+
+En la búsqueda el foco se queda en el cuadro de texto, así que puedes seguir
+escribiendo mientras eliges con las flechas. En la biblioteca el foco arranca
+en la lista y el filtro se activa con `/` (se ve atenuado para que se note).
+
+Un error no bloquea: se marca en rojo y puedes seguir escribiendo.
 
 Desde la terminal:
 

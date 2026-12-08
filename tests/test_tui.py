@@ -236,8 +236,8 @@ async def test_trainer_rhythm_mode(app):
         assert rhythm.render().plain != ""
 
 
-async def test_trainer_blocks_on_error_until_backspace(app):
-    """Un error bloquea el teclado hasta corregirlo con Backspace."""
+async def test_trainer_does_not_block_on_error(app):
+    """Un error no bloquea: se marca en rojo y se puede seguir escribiendo."""
     from teclas.model import Line, Song
     from teclas.screens.trainer import TrainerScreen
 
@@ -253,28 +253,24 @@ async def test_trainer_blocks_on_error_until_backspace(app):
         await pilot.press("Z")  # error
         await pilot.pause()
         assert screen.typed == "cZ"
-        assert screen._is_blocked("clean")
         assert screen.stats.errors == 1
 
-        # Bloqueado: lo que se escriba se ignora.
+        # Se puede seguir escribiendo sin corregir, hasta el final de la línea.
         for ch in "lean":
             await pilot.press(ch)
         await pilot.pause()
-        assert screen.typed == "cZ"
+        assert screen.typed == "cZlea"  # "clean" son 5 caracteres
 
-        # Backspace desbloquea y ya se puede seguir.
+        # Backspace sigue funcionando.
         await pilot.press("backspace")
         await pilot.pause()
-        assert screen.typed == "c"
-        assert not screen._is_blocked("clean")
-
-        await pilot.press("l")
-        await pilot.pause()
-        assert screen.typed == "cl"
+        assert screen.typed == "cZle"
 
 
-async def test_trainer_error_is_counted_once(app):
-    """El error se cuenta una vez, no por cada tecla ignorada después."""
+async def test_trainer_shows_typed_row(app):
+    """La fila con lo escrito vuelve a estar visible."""
+    from textual.widgets import Label
+
     from teclas.model import Line, Song
     from teclas.screens.trainer import TrainerScreen
 
@@ -286,13 +282,30 @@ async def test_trainer_error_is_counted_once(app):
         await app.push_screen(screen)
         await pilot.pause()
 
-        await pilot.press("Z")
-        for _ in range(5):
-            await pilot.press("x")
+        await pilot.press("a")
+        await pilot.press("b")
         await pilot.pause()
 
-        assert screen.stats.errors == 1
-        assert screen.typed == "Z"
+        typed = screen.query_one("#typed", Label)
+        assert typed.render().plain == "ab"
+
+
+async def test_trainer_has_keybar(app):
+    """Durante una pista se ven las teclas para salir o cambiar de pista."""
+    from teclas.model import Line, Song
+    from teclas.screens.trainer import TrainerScreen
+
+    song = Song(id="b4", artist="A", title="B")
+    song.lines = [Line(english="abc", spanish="abc")]
+
+    async with app.run_test() as pilot:
+        screen = TrainerScreen(song, app.store, app.http)
+        await app.push_screen(screen)
+        await pilot.pause()
+
+        bar = screen.query_one("#keybar").render().plain
+        assert "salir" in bar
+        assert "saltar" in bar
 
 
 async def test_trainer_word_index_after_space(app):
@@ -414,3 +427,203 @@ async def test_search_ignores_enter_while_installing(app):
         await pilot.pause()
 
         assert calls == []
+
+
+# ------------------------------------------------------------ navegacion
+
+
+async def test_library_focuses_list_and_enter_plays(app):
+    """El foco arranca en la lista y Enter abre la pista sin usar Tab."""
+    from teclas.model import Line, Song
+
+    song = Song(id="n1", artist="Eagles", title="Hotel California")
+    song.lines = [Line(english="x", spanish="y")]
+    app.store.install_song(song)
+
+    async with app.run_test() as pilot:
+        await pilot.press("ctrl+l")
+        await pilot.pause()
+        assert app.focused.__class__.__name__ == "ListView"
+
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.screen.__class__.__name__ == "TrainerScreen"
+
+
+async def test_library_slash_focuses_filter_and_esc_returns(app):
+    """/ enfoca el filtro y Esc devuelve el foco a la lista."""
+    from teclas.model import Line, Song
+
+    song = Song(id="n2", artist="Eagles", title="Hotel California")
+    song.lines = [Line(english="x", spanish="y")]
+    app.store.install_song(song)
+
+    async with app.run_test() as pilot:
+        await pilot.press("ctrl+l")
+        await pilot.pause()
+
+        await pilot.press("slash")
+        await pilot.pause()
+        assert app.focused.__class__.__name__ == "Input"
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.focused.__class__.__name__ == "ListView"
+
+
+async def test_library_delete_asks_confirmation(app):
+    """Borrar pide confirmación y se puede cancelar."""
+    from teclas.model import Line, Song
+
+    song = Song(id="n3", artist="Eagles", title="Hotel California")
+    song.lines = [Line(english="x", spanish="y")]
+    app.store.install_song(song)
+
+    async with app.run_test() as pilot:
+        await pilot.press("ctrl+l")
+        await pilot.pause()
+
+        await pilot.press("d")
+        await pilot.pause()
+        assert app.screen.__class__.__name__ == "ConfirmScreen"
+        assert len(app.store.list_songs()) == 1
+
+        await pilot.press("n")
+        await pilot.pause()
+        assert len(app.store.list_songs()) == 1
+
+
+async def test_library_delete_confirmed_removes(app):
+    """Confirmar con s borra la pista."""
+    from teclas.model import Line, Song
+
+    song = Song(id="n4", artist="Eagles", title="Hotel California")
+    song.lines = [Line(english="x", spanish="y")]
+    app.store.install_song(song)
+
+    async with app.run_test() as pilot:
+        await pilot.press("ctrl+l")
+        await pilot.pause()
+
+        await pilot.press("d")
+        await pilot.pause()
+        await pilot.press("s")
+        await pilot.pause()
+
+        assert len(app.store.list_songs()) == 0
+
+
+async def test_search_arrows_move_selection_without_tab(app):
+    """Con el foco en el cuadro, las flechas mueven la lista."""
+    from textual.widgets import ListView
+
+    from teclas.model import SearchResult
+    from teclas.screens.search import SearchScreen
+
+    async with app.run_test() as pilot:
+        screen = SearchScreen(app.store, app.http)
+        await app.push_screen(screen)
+        await pilot.pause()
+
+        screen.results = [
+            SearchResult(artist="A", title="uno"),
+            SearchResult(artist="B", title="dos"),
+            SearchResult(artist="C", title="tres"),
+        ]
+        screen._render_results()
+        await pilot.pause()
+
+        view = screen.query_one("#results", ListView)
+        assert view.index == 0
+        assert app.focused.__class__.__name__ == "Input"
+
+        await pilot.press("down")
+        await pilot.pause()
+        assert view.index == 1
+        # El foco no se mueve: se puede seguir escribiendo.
+        assert app.focused.__class__.__name__ == "Input"
+
+        await pilot.press("up")
+        await pilot.pause()
+        assert view.index == 0
+
+
+async def test_search_enter_installs_selected(app):
+    """Enter instala lo seleccionado, no siempre lo primero."""
+    from teclas.model import SearchResult
+    from teclas.screens.search import SearchScreen
+
+    async with app.run_test() as pilot:
+        screen = SearchScreen(app.store, app.http)
+        await app.push_screen(screen)
+        await pilot.pause()
+
+        screen.results = [
+            SearchResult(artist="A", title="uno"),
+            SearchResult(artist="B", title="dos"),
+        ]
+        screen._render_results()
+        await pilot.pause()
+
+        picked = []
+        screen._start_install = lambda res: picked.append(res.title)
+
+        await pilot.press("down")
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert picked == ["dos"]
+
+
+async def test_every_screen_has_keybar(app):
+    """Todas las pantallas muestran sus teclas."""
+    from teclas.model import Line, Song
+    from teclas.screens.search import SearchScreen
+    from teclas.screens.trainer import TrainerScreen
+
+    song = Song(id="k1", artist="A", title="B")
+    song.lines = [Line(english="abc", spanish="abc")]
+    app.store.install_song(song)
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        assert app.screen.query("#home-keybar")
+
+        await pilot.press("ctrl+l")
+        await pilot.pause()
+        assert app.screen.query("#keybar")
+        await pilot.press("escape")
+        await pilot.pause()
+
+        screen = SearchScreen(app.store, app.http)
+        await app.push_screen(screen)
+        await pilot.pause()
+        assert screen.query("#keybar")
+        screen.dismiss()
+        await pilot.pause()
+
+        trainer = TrainerScreen(song, app.store, app.http)
+        await app.push_screen(trainer)
+        await pilot.pause()
+        assert trainer.query("#keybar")
+
+
+async def test_library_filter_placeholder_is_visible(app):
+    """El placeholder del filtro debe verse: un padding lo recortaba."""
+    from textual.widgets import Input
+
+    from teclas.model import Line, Song
+
+    song = Song(id="f1", artist="Eagles", title="Hotel California")
+    song.lines = [Line(english="x", spanish="y")]
+    app.store.install_song(song)
+
+    async with app.run_test() as pilot:
+        await pilot.press("ctrl+l")
+        await pilot.pause()
+
+        field = app.screen.query_one("#filter", Input)
+        # Si la altura útil es 0, el placeholder se recorta y no se ve.
+        assert field.size.height >= 1
+        assert "/ para filtrar" in field.render_line(0).text
