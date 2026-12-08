@@ -191,9 +191,19 @@ class LibraryScreen(Screen):
         song = self._selected()
         if song is None:
             return
+        from ..widgets import PercentScreen
         from .trainer import TrainerScreen
 
-        self.app.push_screen(TrainerScreen(song, self.store, self.http))
+        default = int(self.store.get_setting(f"percent:{song.id}", "25") or "25")
+
+        def chosen(percent: int | None) -> None:
+            if percent is None:
+                return
+            # Guardamos la elección para esta pista.
+            self.store.set_setting(f"percent:{song.id}", str(percent))
+            self.app.push_screen(TrainerScreen(song, self.store, self.http, percent=percent))
+
+        self.app.push_screen(PercentScreen(song.display, default_percent=default), chosen)
 
     def action_remove(self) -> None:
         """Borra la canción seleccionada, previa confirmación."""

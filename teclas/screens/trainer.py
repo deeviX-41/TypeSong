@@ -91,9 +91,14 @@ class TrainerScreen(Screen):
         padding-top: 1;
     }
     #typed {
-        width: 100%;
+        width: auto;
+        min-width: 20;
+        max-width: 100%;
         text-align: center;
-        padding-top: 1;
+        padding: 0 2;
+        border: round $accent;
+        background: $panel;
+        margin-top: 1;
     }
 
     /* Un unico bloque inferior: metricas y barra de teclas. Dos widgets
@@ -107,7 +112,7 @@ class TrainerScreen(Screen):
     #rhythm { color: $text-muted; }
     """
 
-    def __init__(self, song: Song, store: Store, http: Http) -> None:
+    def __init__(self, song: Song, store: Store, http: Http, percent: int = 100) -> None:
         super().__init__()
         self.song = song
         self.store = store
@@ -122,6 +127,10 @@ class TrainerScreen(Screen):
         self.rhythm = False
         self._rhythm_timer: object | None = None
         self._song_started_at: float | None = None
+        # Porcentaje de la canción a practicar (por líneas).
+        self.percent = max(1, min(100, int(percent)))
+        total = len(self.song.lines)
+        self.limit = max(1, (total * self.percent + 99) // 100) if total else 0
 
     def compose(self) -> ComposeResult:
         with Vertical(id="top"):
@@ -143,18 +152,21 @@ class TrainerScreen(Screen):
     # ------------------------------------------------------------- renderizado
 
     def _current_line(self):
-        """Línea actual (si queda alguna por escribir)."""
-        if self.index < len(self.song.lines):
+        """Línea actual (si queda alguna por escribir dentro del límite)."""
+        if self.index < self.limit:
             return self.song.lines[self.index]
         return None
 
     def _redraw(self) -> None:
         line = self._current_line()
-        total = self.song.total_lines
+        total = self.limit
 
         if line is None:
-            self.query_one("#progress-label", Label).update("Canción completada")
-            self.query_one("#line-en", Label).update("[green]✓ Letra completa[/green]")
+            done = "sesión completada" if self.limit < len(self.song.lines) else "letra completa"
+            self.query_one("#progress-label", Label).update(
+                f"{done} · {self.limit}/{len(self.song.lines)} líneas ({self.percent}%)"
+            )
+            self.query_one("#line-en", Label).update("[green]✓ Completado[/green]")
             self.query_one("#line-es", Label).update("")
             self.query_one("#typed", Label).update("")
             self.query_one("#metrics", Label).update(self.stats.summary())
@@ -162,7 +174,7 @@ class TrainerScreen(Screen):
             return
 
         self.query_one("#progress-label", Label).update(
-            f"Línea {self.index + 1} / {total}   ·   {self.song.artist} — {self.song.title}"
+            f"Línea {self.index + 1} / {total}   ·   {self.percent}%   ·   {self.song.artist} — {self.song.title}"
         )
         self.query_one("#line-en", Label).update(self._highlight_target(line.english))
         self.query_one("#line-es", Label).update(self._highlight_translation(line))
@@ -171,12 +183,21 @@ class TrainerScreen(Screen):
         self.query_one("#rhythm", Label).update(self._render_rhythm(line))
 
     def _highlight_target(self, text: str) -> str:
-        """Colorea la línea objetivo: lo escrito bien, mal y lo que falta."""
+        """Colorea la línea objetivo: lo escrito bien, mal y lo que falta.
+
+        Si el error cae en un espacio, se muestra un marcador visible (·) para
+        que no parezca que no pasó nada (p. ej. "Iswould" sobre "I would").
+        """
         out: list[str] = []
         for i, ch in enumerate(text):
             shown = _esc(ch)
             if i < len(self.typed):
-                out.append(f"[{CORRECT if self.typed[i] == ch else WRONG}]{shown}[/]")
+                if self.typed[i] == ch:
+                    out.append(f"[{CORRECT}]{shown}[/]")
+                else:
+                    # Un espacio erróneo es invisible si no se marca.
+                    mark = "·" if ch == " " else shown
+                    out.append(f"[{WRONG}]{mark}[/]")
             elif ch == " ":
                 out.append(" ")
             else:
@@ -296,10 +317,14 @@ class TrainerScreen(Screen):
         """
         line = self._current_line()
         if line is None:
+            # Aun terminada, dejamos pasar teclas de control (Esc, Ctrl+R...).
             return
 
-        if event.key == "tab":
-            return  # lo gestiona el binding
+        # Dejamos pasar las teclas de control para que las manejen los bindings
+        # (escape, ctrl+r, f2...). Esc llega como character="\x1b" (long. 1),
+        # así que no basta con mirar la longitud.
+        if event.key in ("tab", "escape"):
+            return
 
         if event.key == "backspace":
             if self.typed:
@@ -308,11 +333,14 @@ class TrainerScreen(Screen):
             event.stop()
             return
 
-        # Textual nombra las teclas ("apostrophe", "minus"...) pero `character`
-        # trae el carácter real. Las letras ya llegan como carácter único.
+        # Cualquier otra tecla no imprimible (ctrl+r, f2, flechas...) se deja
+        # pasar para que la gestione el sistema de bindings.
+        if event.is_printable is False:
+            return
+
         key = event.character or ""
-        if not key or len(key) != 1:
-            return  # teclas de control o caracteres múltiples
+        if not key or not key.isprintable():
+            return
 
         target = line.english
         if len(self.typed) >= len(target):
@@ -385,16 +413,20 @@ class TrainerScreen(Screen):
         Solo tiene efecto si la canción trae marcas de tiempo (lrclib).
         """
         if not self.song.timed:
+            self.notify("Esta canción no tiene marcas de tiempo para el modo ritmo.", severity="warning")
             self.query_one("#metrics", Label).update(
-                "Esta canción no tiene marcas de tiempo"
+                "Ritmo no disponible: esta canción no trae marcas de tiempo"
             )
             return
         self.rhythm = not self.rhythm
-        self._redraw()
         if self.rhythm:
             self._start_rhythm_timer()
         else:
             self._stop_rhythm_timer()
+        self._redraw()
+        state = "ritmo: ON" if self.rhythm else "ritmo: OFF"
+        self.query_one("#metrics", Label).update(self.stats.summary() + f"   ·   {state}")
+        self.notify(state, severity="information", timeout=1.5)
 
     def _start_rhythm_timer(self) -> None:
         """Refresca la barra de ritmo dos veces por segundo."""

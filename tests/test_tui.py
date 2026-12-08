@@ -207,7 +207,8 @@ async def test_library_enter_on_filter_opens_trainer(app):
         await pilot.press("enter")
         await pilot.pause()
 
-        assert app.screen.__class__.__name__ == "TrainerScreen"
+        # Ahora abrir una pista pasa por el modal de porcentaje.
+        assert app.screen.__class__.__name__ == "PercentScreen"
 
 
 async def test_trainer_rhythm_mode(app):
@@ -432,8 +433,8 @@ async def test_search_ignores_enter_while_installing(app):
 # ------------------------------------------------------------ navegacion
 
 
-async def test_library_focuses_list_and_enter_plays(app):
-    """El foco arranca en la lista y Enter abre la pista sin usar Tab."""
+async def test_library_focuses_list_and_enter_opens_percent_then_trainer(app):
+    """El foco arranca en la lista, Enter abre porcentaje y Enter inicia."""
     from teclas.model import Line, Song
 
     song = Song(id="n1", artist="Eagles", title="Hotel California")
@@ -444,6 +445,10 @@ async def test_library_focuses_list_and_enter_plays(app):
         await pilot.press("ctrl+l")
         await pilot.pause()
         assert app.focused.__class__.__name__ == "ListView"
+
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.screen.__class__.__name__ == "PercentScreen"
 
         await pilot.press("enter")
         await pilot.pause()
@@ -627,3 +632,133 @@ async def test_library_filter_placeholder_is_visible(app):
         # Si la altura útil es 0, el placeholder se recorta y no se ve.
         assert field.size.height >= 1
         assert "/ para filtrar" in field.render_line(0).text
+
+async def test_trainer_escape_exits(app):
+    """Esc sale del trainer (antes se escribía como texto)."""
+    from teclas.model import Line, Song
+    from teclas.screens.trainer import TrainerScreen
+
+    song = Song(id="e1", artist="A", title="B")
+    song.lines = [Line(english="abc", spanish="abc")]
+
+    async with app.run_test() as pilot:
+        screen = TrainerScreen(song, app.store, app.http)
+        await app.push_screen(screen)
+        await pilot.pause()
+        await pilot.press("a")
+        await pilot.pause()
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.screen.__class__.__name__ == "HomeScreen"
+        assert screen.typed == "a"  # Esc no debe escribirse
+
+
+async def test_trainer_percent_limits_lines(app):
+    """El porcentaje limita cuántas líneas se practican."""
+    from teclas.model import Line, Song
+    from teclas.screens.trainer import TrainerScreen
+
+    song = Song(id="p1", artist="A", title="B")
+    song.lines = [Line(english=f"l{i}", spanish=f"s{i}") for i in range(10)]
+
+    async with app.run_test() as pilot:
+        screen = TrainerScreen(song, app.store, app.http, percent=20)
+        await app.push_screen(screen)
+        await pilot.pause()
+        assert screen.limit == 2
+        assert "20%" in screen.query_one("#progress-label").render().plain
+
+        for c in "l0":
+            await pilot.press(c)
+        await pilot.pause()
+        for c in "l1":
+            await pilot.press(c)
+        await pilot.pause()
+        assert screen.index == 2
+        # sesión completada en 2/10
+        plain = screen.query_one("#progress-label").render().plain
+        assert "2/10" in plain
+
+
+async def test_percent_modal_default_and_save(app):
+    """El modal usa 25% por defecto y guarda la elección por pista."""
+    from teclas.model import Line, Song
+
+    song = Song(id="p2", artist="A", title="B")
+    song.lines = [Line(english="x", spanish="y")]
+    app.store.install_song(song)
+
+    async with app.run_test() as pilot:
+        await pilot.press("ctrl+l")
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.screen.__class__.__name__ == "PercentScreen"
+        # bajar a 50% y confirmar
+        await pilot.press("down")
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.screen.__class__.__name__ == "TrainerScreen"
+        assert app.screen.percent == 50
+        assert app.store.get_setting("percent:p2") == "50"
+
+
+async def test_percent_modal_remembers_choice(app):
+    """La elección previa se preselecciona."""
+    from textual.widgets import ListView
+
+    from teclas.model import Line, Song
+
+    song = Song(id="p3", artist="A", title="B")
+    song.lines = [Line(english="x", spanish="y")]
+    app.store.install_song(song)
+    app.store.set_setting("percent:p3", "75")
+
+    async with app.run_test() as pilot:
+        await pilot.press("ctrl+l")
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        view = app.screen.query_one("#percent-list", ListView)
+        assert [10, 25, 50, 75, 100][view.index] == 75
+
+
+async def test_extra_char_marks_space_in_target(app):
+    """Un carácter extra marca en rojo el espacio esperado en la canción."""
+    from textual.widgets import Label
+
+    from teclas.model import Line, Song
+    from teclas.screens.trainer import TrainerScreen
+
+    song = Song(id="m1", artist="A", title="B")
+    song.lines = [Line(english="I would", spanish="Yo querria")]
+
+    async with app.run_test() as pilot:
+        screen = TrainerScreen(song, app.store, app.http)
+        await app.push_screen(screen)
+        await pilot.pause()
+        for ch in "Iswould":
+            await pilot.press(ch)
+        await pilot.pause()
+        en = screen.query_one("#line-en", Label).render().plain
+        # el espacio entre I y would se muestra como marcador visible
+        assert "·" in en
+        assert "would" in en
+
+
+async def test_typed_row_has_border(app):
+    """El texto escrito se muestra en un recuadro."""
+    from teclas.model import Line, Song
+    from teclas.screens.trainer import TrainerScreen
+
+    song = Song(id="b1", artist="A", title="B")
+    song.lines = [Line(english="abc", spanish="abc")]
+
+    async with app.run_test() as pilot:
+        screen = TrainerScreen(song, app.store, app.http)
+        await app.push_screen(screen)
+        await pilot.pause()
+        typed = screen.query_one("#typed")
+        # tiene borde (border-top no es blank)
+        assert typed.styles.border_top != ("", "transparent")

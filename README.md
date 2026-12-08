@@ -43,7 +43,12 @@ En la búsqueda el foco se queda en el cuadro de texto, así que puedes seguir
 escribiendo mientras eliges con las flechas. En la biblioteca el foco arranca
 en la lista y el filtro se activa con `/` (se ve atenuado para que se note).
 
-Un error no bloquea: se marca en rojo y puedes seguir escribiendo.
+Al abrir una pista eliges qué porcentaje practicar (25% por defecto). La
+elección se guarda para esa pista.
+
+Un error no bloquea: se marca en rojo y puedes seguir escribiendo. Si te
+adelantas (p. ej. escribes `Iswould` sobre `I would`), el espacio esperado
+también se marca en rojo en la letra de la canción.
 
 Desde la terminal:
 
