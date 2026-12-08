@@ -1,0 +1,15 @@
+# Byte-compiled / cache
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+build/
+dist/
+
+# Datos locales (biblioteca de canciones, caché de traducciones)
+data/
+*.db
+
+# Entornos
+.env
+.env.local

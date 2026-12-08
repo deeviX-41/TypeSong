@@ -1,0 +1,99 @@
+# TypeSong
+
+Type trainer local: escribes la letra de una canción **en inglés** mientras ves la
+**traducción al español** debajo, y mides tu velocidad.
+
+```
+  Perfect — Ed Sheeran                                  Línea 3 / 42
+
+  I found a love, for me
+  He encontrado un amor, para mí
+
+  H e   e n c o n t r a d o   _ a m o r _   _ p a r a _ m í
+  ▓▓▓▓▓▓▓▓▓▓░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
+
+  58 ppm · 96% · 1 err · 0:04
+```
+
+## Instalación
+
+```bash
+./setup.sh
+./run.sh
+```
+
+> Este Python (3.14 de Debian) viene sin `pip` ni `ensurepip`, por lo que
+> `python3 -m venv` falla. `setup.sh` crea el venv con `--without-pip` e
+> instala `pip` con el bootstrap oficial de PyPA.
+
+## Uso
+
+| Tecla | Acción |
+|---|---|
+| `Ctrl+P` | Paleta de comandos (estilo opencode) |
+| `Ctrl+S` | Buscar canción |
+| `Ctrl+L` | Biblioteca |
+| `Ctrl+R` | Reiniciar canción (en el trainer) |
+| `Tab` | Saltar línea |
+| `Esc` | Volver |
+
+Desde la terminal:
+
+```bash
+typesong buscar teenagers      # busca e imprime resultados
+typesong biblioteca            # lista lo instalado
+typesong                      # abre la TUI
+```
+
+## Cómo funciona
+
+**El alineado de línea es exacto.** Es la pieza central del proyecto. En vez de
+traducir línea por línea —lo que desalinea cuando el traductor reordena la
+frase— se traduce el *verso completo* en una sola llamada. Los dos traductores
+conservan los saltos de línea de la entrada, así que la línea *i* de la salida
+corresponde a la línea *i* de la entrada. Cero heurísticas.
+
+**El resaltado palabra a palabra es decorativo.** La verdad del trainer es
+siempre la línea en inglés. El emparejamiento entre palabras de dos idiomas es
+intrínsecamente frágil (`love` ≠ `amor`, `kids` ≠ `niños`), así que se resuelve
+con una asignación que maximiza coincidencias dentro de la línea española. Ronda
+el 80 % de acierto: suficiente como pista visual, nunca como fuente de verdad.
+
+## APIs (todas sin API key)
+
+| Uso | Servicio |
+|---|---|
+| Buscar canción (artista, título, álbum, género) | iTunes Search API |
+| Letra + marcas de tiempo | lrclib.net |
+| Letra (respaldo) | lyrics.ovh |
+| Traducción EN→ES | Google (`clients5.google.com/translate_a/t`) |
+| Traducción (respaldo) | MyMemory |
+
+Google es el motor principal: da mejor calidad que MyMemory y además
+*descensura* las groserías, que es lo que se quiere aquí. MyMemory queda de
+respaldo y se le puede subir la cuota pasando un email en la configuración.
+
+## Estructura
+
+```
+teclas/
+├── app.py            App Textual + paleta de comandos
+├── http.py           cliente HTTP con reintentos
+├── search.py         iTunes + lrclib, deduplicación y limpieza de títulos
+├── lyrics.py         descarga y limpieza de letra (tags LRC, créditos)
+├── translate.py      traducción por verso con alineado exacto
+├── align.py          emparejamiento palabra a palabra (cosmético)
+├── store.py          SQLite: biblioteca, caché y marcas
+├── stats.py          ppm, precisión, errores
+└── screens/          search · library · trainer
+```
+
+## Datos
+
+Todo vive en `data/teclas.db` (ignorado por git): biblioteca, caché de
+traducciones y marcas de velocidad. Una canción instalada se abre sin red y al
+instante.
+
+## Licencia
+
+MIT
