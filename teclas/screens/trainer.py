@@ -19,7 +19,7 @@ import asyncio
 from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical
+from textual.containers import Center, Vertical
 from textual.screen import Screen
 from textual.widgets import Label
 
@@ -139,7 +139,8 @@ class TrainerScreen(Screen):
         with Vertical(id="center"):
             yield Label("", id="line-en")
             yield Label("", id="line-es")
-            yield Label("", id="typed")
+            with Center():
+                yield Label("", id="typed")
         with Vertical(id="bottom"):
             yield Label("", id="metrics")
             yield Label("", id="rhythm")

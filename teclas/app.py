@@ -44,7 +44,7 @@ class CommandPaletteProvider(Provider):
 
 
 class PaletteScreen(ModalScreen[None]):
-    """Paleta de comandos propia, al estilo de opencode."""
+    """Paleta de comandos propia"""
 
     BINDINGS = [Binding("escape", "dismiss", "Cerrar", show=False)]
 
